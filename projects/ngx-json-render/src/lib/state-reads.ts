@@ -127,6 +127,11 @@ class StateReader {
     } else if ('$item' in condition) {
       const item = condition['$item'];
       understood = typeof item === 'string' && this.item(item);
+    } else if ('$value' in condition) {
+      // Core 0.24 added `$value`: its source is any prop expression, resolved
+      // the way a prop is. Before 0.24 core read such a condition as `$state`
+      // with no path; reading it as a prop is a superset of both.
+      understood = this.value(condition['$value']);
     } else {
       // Core reads `$state` here without checking it: anything but a string
       // path reads the whole state.
@@ -135,10 +140,16 @@ class StateReader {
     }
     // Core looks only at the first operator present. Reading all of them is
     // a superset of that.
+    //
+    // From core 0.24 an operand is resolved like a prop when it is any prop
+    // expression — `$item`, `$computed`, `$template`, a directive — not only
+    // `{ $state }`, which was all 0.20–0.23 resolved. Reading every operand as
+    // a prop value covers both: a plain literal reads nothing, and an
+    // expression this can't name gives up as it does in a prop.
     for (const operator of COMPARISONS) {
       const operand = condition[operator];
-      if (isObject(operand) && typeof operand['$state'] === 'string') {
-        understood = this.state(operand['$state']) && understood;
+      if (operand !== undefined) {
+        understood = this.value(operand) && understood;
       }
     }
     return understood;

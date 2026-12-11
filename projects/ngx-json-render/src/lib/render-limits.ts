@@ -337,7 +337,10 @@ export function catalogIssues(
     if (schema) schemas.set(key, schema);
   }
 
-  const found = specSchemaIssues(spec, catalog).filter(
+  const found = specSchemaIssues(
+    withoutCheckedProps(spec, schemas),
+    catalog,
+  ).filter(
     ({ path }) =>
       !(
         path[0] === 'elements' &&
@@ -413,6 +416,37 @@ function propsSchemaOf(data: unknown, type: string): PropsSchema | undefined {
     ?.safeParse === 'function'
     ? (props as PropsSchema)
     : undefined;
+}
+
+/**
+ * The spec with the props of every element in `checked` left out, for the
+ * spec schema pass.
+ *
+ * Those props get a pass of their own against their component's schema, and
+ * whatever the spec schema says about them is dropped. From core 0.24 the spec
+ * schema also runs each component's props schema itself and walks rejected
+ * props for expressions, recursively. Handed the props, a component schema
+ * that throws, or props too deep or too cyclic to walk, would make the whole
+ * spec check throw, and report a spec-level error on top of the element's.
+ * Core skips that check for an element without props, and a schema that wants
+ * them reports it under `props`, which is dropped with the rest.
+ */
+function withoutCheckedProps(
+  spec: Spec,
+  checked: ReadonlyMap<string, unknown>,
+): Spec {
+  if (checked.size === 0) return spec;
+  const elements: Spec['elements'] = {};
+  for (const [key, element] of Object.entries(spec.elements ?? {})) {
+    if (!checked.has(key)) {
+      elements[key] = element;
+      continue;
+    }
+    const shape: Record<string, unknown> = { ...element };
+    delete shape['props'];
+    elements[key] = shape as unknown as UIElement;
+  }
+  return { ...spec, elements };
 }
 
 /** What the catalog's spec schema reported, with paths rooted at the spec. */

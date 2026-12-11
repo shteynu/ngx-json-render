@@ -223,7 +223,14 @@ export function injectChatUI(options: ChatUIOptions): ChatUIReturn {
           notifyStreamObservers('onPatch', patch);
         });
       },
-      onText(line) {
+      onText(chunk) {
+        // Core 0.24 hands over each prose line with its line break, and a
+        // blank line as "\n"; 0.20–0.23 handed over the bare line and dropped
+        // blank ones. Brought back to the older shape, so the message text,
+        // the history sent back and what observers see are the same on every
+        // core the peer range admits.
+        const line = chunk.endsWith('\n') ? chunk.slice(0, -1) : chunk;
+        if (!line.trim()) return;
         accumulatedText += (accumulatedText ? '\n' : '') + line;
         const snapshot = accumulatedText;
         gate.commit(() => {

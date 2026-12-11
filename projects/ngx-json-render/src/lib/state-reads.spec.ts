@@ -150,6 +150,35 @@ describe('collectStateReads', () => {
     ).toEqual(['/count', '/flag', '/todos/1/done']);
   });
 
+  // Core 0.24 resolves a `$value` source and a comparison operand the way it
+  // resolves a prop. Read as props, they name the same paths a prop would.
+  it('reads a $value condition and comparison operands as prop expressions', () => {
+    expect(
+      reads(
+        element({}, [
+          {
+            $value: {
+              $computed: 'join',
+              args: { a: { $state: '/user/name' }, b: { $item: 'title' } },
+            },
+            eq: 'Ada-two',
+          },
+          { $state: '/count', gt: { $item: 'n' } },
+          { $item: 'done', eq: { $template: '${/role}' } },
+          { $index: true, eq: 1 },
+        ]),
+        '/todos/1',
+      ),
+    ).toEqual([
+      '/count',
+      '/role',
+      '/todos/1/done',
+      '/todos/1/n',
+      '/todos/1/title',
+      '/user/name',
+    ]);
+  });
+
   describe('gives up, and so depends on the whole state, when', () => {
     const shout = defineDirective({
       name: '$shout',
@@ -181,6 +210,30 @@ describe('collectStateReads', () => {
       expect(
         reads(element({ v: { $state: '/count' } }), undefined, registry),
       ).toEqual(['/count']);
+    });
+
+    it('a condition compares against a registered directive', () => {
+      const registry = createDirectiveRegistry([shout]);
+      expect(
+        reads(
+          element({}, { $state: '/count', eq: { $shout: '/user/name' } }),
+          undefined,
+          registry,
+        ),
+      ).toBeNull();
+      expect(
+        reads(
+          element({}, { $value: { $shout: '/user/name' } }),
+          undefined,
+          registry,
+        ),
+      ).toBeNull();
+    });
+
+    it('a $value source is not understood', () => {
+      expect(
+        reads(element({}, { $value: { $future: '/x' }, eq: 1 })),
+      ).toBeNull();
     });
 
     it.each([
@@ -338,6 +391,48 @@ describe('collectStateReads is a superset of what resolution reads', () => {
     expect(found).not.toBeNull();
     expect(missedChanges(el, found!, base)).toEqual([]);
   });
+
+  // `core-compat` runs this suite at the floor of the peer range, where core
+  // reads neither a `$value` source nor an expression operand, so these
+  // fixtures only mean something on a core that resolves them.
+  const resolvesExpressionOperands = (() => {
+    try {
+      return evaluateVisibility({ $state: '/a', eq: { $item: '' } } as never, {
+        stateModel: { a: 1 },
+        repeatItem: 1,
+      });
+    } catch {
+      return false;
+    }
+  })();
+
+  const EXPRESSION_CONDITIONS: Fixture[] = [
+    [
+      '$value sources and expression operands',
+      element({ v: 'shown' }, [
+        {
+          $value: {
+            $computed: 'join',
+            args: { a: { $state: '/user/name' }, b: { $item: 'title' } },
+          },
+          eq: 'Ada-two',
+        },
+        { $state: '/role', eq: { $template: '${/admin}' } },
+        { $item: 'done', eq: { $state: '/flag' } },
+      ]),
+      '/todos/1',
+    ],
+  ];
+
+  (resolvesExpressionOperands ? it : it.skip).each(EXPRESSION_CONDITIONS)(
+    '%s',
+    (_, el, base) => {
+      const found = collectStateReads(el, undefined, base);
+      expect(found).not.toBeNull();
+      expect(resolve(el, STATE, base).visible).toBe(true);
+      expect(missedChanges(el, found!, base)).toEqual([]);
+    },
+  );
 
   it('notices when an answer leaves a path out', () => {
     const [, el, base] = FIXTURES[1];
