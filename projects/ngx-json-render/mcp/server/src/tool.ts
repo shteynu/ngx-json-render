@@ -89,15 +89,66 @@ function allowDynamic(schema: z.ZodType) {
     Object.fromEntries(
       Object.entries(shape).map(([key, field]) => {
         const optional = field instanceof z.ZodOptional;
-        const value = z.union([optional ? field.unwrap() : field, dynamic], {
-          error: firstBranchError(
-            ', or a dynamic value such as {"$state": "/path"}',
-          ),
-        });
+        const value = z.union(
+          [representable(optional ? field.unwrap() : field), dynamic],
+          {
+            error: firstBranchError(
+              ', or a dynamic value such as {"$state": "/path"}',
+            ),
+          },
+        );
         return [key, optional ? value.optional() : value];
       }),
     ),
   );
+}
+
+/**
+ * `schema`, or, where part of it has no JSON Schema form, a copy in which
+ * that part takes any value in the JSON Schema and is still checked against
+ * the original.
+ *
+ * From core 0.24 a visibility condition's operands and `$value` are
+ * `z.custom`, which `z.toJSONSchema` throws on, and so did the MCP SDK when
+ * it listed the tool: Material's `validation` prop holds one in `enabled`.
+ * Objects are rebuilt field by field so only that part loses its outline.
+ */
+function representable(schema: z.ZodType): z.ZodType {
+  if (hasJsonSchema(schema)) return schema;
+  if (schema instanceof z.ZodOptional) {
+    return representable(schema.unwrap() as z.ZodType).optional();
+  }
+  if (schema instanceof z.ZodObject) {
+    return schema.extend(
+      Object.fromEntries(
+        Object.entries(schema.shape).map(([key, field]) => [
+          key,
+          representable(field as z.ZodType),
+        ]),
+      ),
+    );
+  }
+  const any = z.unknown().superRefine((value, ctx) => {
+    const result = schema.safeParse(value);
+    if (result.success) return;
+    for (const issue of result.error.issues) {
+      ctx.addIssue({
+        code: 'custom',
+        message: issue.message,
+        path: issue.path,
+      });
+    }
+  });
+  return schema.description ? any.describe(schema.description) : any;
+}
+
+function hasJsonSchema(schema: z.ZodType): boolean {
+  try {
+    z.toJSONSchema(schema, { io: 'input' });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

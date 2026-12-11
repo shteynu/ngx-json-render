@@ -243,6 +243,47 @@ describe('specInputSchema', () => {
     expect(press('setState')).toBe(true);
     expect(press('sendMessage')).toBe(false);
   });
+
+  it('lists props that have parts JSON Schema cannot express, still checking them', () => {
+    // Core 0.24's ValidationConfigSchema holds a `z.custom` in `enabled`.
+    const custom = defineCatalog(jsonRenderSchema, {
+      components: {
+        Field: {
+          props: z.object({
+            label: z.string(),
+            validation: z
+              .object({
+                checks: z.array(z.unknown()).optional(),
+                enabled: z
+                  .custom<string>((value) => typeof value === 'string')
+                  .optional(),
+              })
+              .optional(),
+          }),
+          description: 'A field.',
+        },
+      },
+      actions: {},
+    });
+    const fieldSchema = specInputSchema(custom);
+    const field = (validation: unknown) =>
+      fieldSchema.safeParse({
+        root: 'f',
+        elements: {
+          f: { type: 'Field', props: { label: 'Name', validation } },
+        },
+      }).success;
+
+    const json = JSON.stringify(
+      z.toJSONSchema(fieldSchema, { target: 'draft-7', io: 'input' }),
+    );
+    expect(json).toContain('"checks"');
+    expect(json).toContain('"enabled"');
+    expect(field({ checks: [], enabled: 'yes' })).toBe(true);
+    expect(field({ checks: [] })).toBe(true);
+    expect(field({ checks: [], enabled: 1 })).toBe(false);
+    expect(field({ checks: 'none' })).toBe(false);
+  });
 });
 
 describe('specOutputSchema', () => {
