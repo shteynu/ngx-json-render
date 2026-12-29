@@ -1,4 +1,8 @@
-import { provideZonelessChangeDetection, signal } from '@angular/core';
+import {
+  ErrorHandler,
+  provideZonelessChangeDetection,
+  signal,
+} from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import {
   type StateModel,
@@ -136,6 +140,33 @@ describe('JsonRenderStateService — uncontrolled mode', () => {
 
     expect(state.get('/title')).toBe('Final');
   });
+});
+
+describe('JsonRenderStateService — listener errors', () => {
+  it.each(['set', 'update', 'external store'])(
+    'reports the error and still notifies later listeners on %s',
+    (source) => {
+      const handleError = vi.fn();
+      TestBed.overrideProvider(ErrorHandler, { useValue: { handleError } });
+      const store = source === 'external store' ? createStateStore({}) : null;
+      const { state, emitted } = setup({ store });
+      const error = new Error('listener failed');
+      const seen: StateChange[][] = [];
+      state.subscribeChanges(() => {
+        throw error;
+      });
+      state.subscribeChanges((changes) => seen.push(changes));
+
+      if (store) store.set('/count', 1);
+      else if (source === 'update') state.update({ '/count': 1 });
+      else state.set('/count', 1);
+
+      expect(handleError).toHaveBeenCalledExactlyOnceWith(error);
+      expect(state.get('/count')).toBe(1);
+      expect(seen).toEqual([[{ path: '/count', value: 1 }]]);
+      expect(emitted).toEqual(store ? [] : seen);
+    },
+  );
 });
 
 describe('JsonRenderStateService — controlled mode', () => {

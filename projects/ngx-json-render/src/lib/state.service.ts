@@ -1,4 +1,5 @@
 import {
+  ErrorHandler,
   Injectable,
   type Signal,
   computed,
@@ -32,6 +33,7 @@ import type { StateChange } from './types';
 @Injectable()
 export class JsonRenderStateService {
   private readonly root = inject(JsonRenderRootContext);
+  private readonly errorHandler = inject(ErrorHandler);
   private readonly internalStore = createStateStore({});
 
   private readonly changeListeners = new Set<
@@ -199,7 +201,11 @@ export class JsonRenderStateService {
 
   private notifyChanges(changes: StateChange[]): void {
     for (const listener of this.changeListeners) {
-      listener(changes);
+      try {
+        listener(changes);
+      } catch (error) {
+        this.errorHandler.handleError(error);
+      }
     }
   }
 }
