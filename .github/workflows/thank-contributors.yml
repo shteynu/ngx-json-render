@@ -2,32 +2,55 @@
 # asks, without any condition attached, for a star or a note on how they use
 # ngx-json-render. Later merges by the same author get no comment.
 #
-# pull_request_target runs with a token that can comment on fork PRs; it is
-# safe here because the job never checks out or runs the contributor's code.
+# It runs on the push to main that a merge makes, not on pull_request_target:
+# since December 2, 2026 GitHub blocks pull_request_target in public
+# repositories unless an Actions policy allows it, and those runs failed at
+# startup. A push to main runs in this repository's context with a token that
+# can comment on fork PRs, needs no approval, and never touches the
+# contributor's code. The merged PR is found from the pushed commit.
 name: Thank contributors
 
 on:
-  pull_request_target:
-    types: [closed]
+  push:
+    branches: [main]
 
 permissions:
+  contents: read
   pull-requests: write
 
 jobs:
   thank:
-    if: >-
-      github.event.pull_request.merged &&
-      github.event.pull_request.user.type == 'User' &&
-      github.event.pull_request.user.login != github.repository_owner
     runs-on: ubuntu-latest
     steps:
       - name: Comment on the author's first merged PR
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          AUTHOR: ${{ github.event.pull_request.user.login }}
+          SHA: ${{ github.sha }}
+          OWNER: ${{ github.repository_owner }}
         run: |
+          # The PR whose merge produced this commit: squash, rebase and merge
+          # commits all record it as merge_commit_sha. A direct push to main
+          # matches no PR and ends here. The lookup is retried because the
+          # commit-to-PR link can lag a few seconds behind the merge.
+          pr=""
+          for attempt in 1 2 3; do
+            pr=$(gh api "repos/$REPO/commits/$SHA/pulls" \
+              --jq '[.[] | select(.merge_commit_sha == $ENV.SHA and .merged_at != null)][0]
+                    | select(. != null) | "\(.number) \(.user.login) \(.user.type)"')
+            [ -n "$pr" ] && break
+            sleep 10
+          done
+          if [ -z "$pr" ]; then
+            echo "No merged pull request for $SHA; nothing to do."
+            exit 0
+          fi
+          read -r PR AUTHOR AUTHOR_TYPE <<<"$pr"
+          if [ "$AUTHOR_TYPE" != "User" ] || [ "$AUTHOR" = "$OWNER" ]; then
+            echo "PR #$PR is by $AUTHOR ($AUTHOR_TYPE); not an outside contributor."
+            exit 0
+          fi
+          export AUTHOR
           # REST, not search: the search index can lag behind a merge that just happened.
           merged=$(gh api --paginate "repos/$REPO/pulls?state=closed&per_page=100" \
             --jq '.[] | select(.user.login == $ENV.AUTHOR and .merged_at != null) | .number' | wc -l)
